@@ -11,6 +11,7 @@ const state = {
   fileName: "",
   objectUrl: null,
   dismissed: false,    // ✕ was pressed: file is hidden but kept until replaced
+  unsaved: null,       // recorded Blob that has not been transcribed yet
   record: null,        // active recording context
   settings: null,
   models: [],
@@ -351,6 +352,7 @@ function releaseFile() {
   state.objectUrl = null;
   state.durationGuess = 0;
   state.dismissed = false;
+  state.unsaved = null;
 }
 
 // The file Transcribe would send, or null if there is none or it was dismissed.
@@ -481,6 +483,7 @@ async function startRecording() {
     const extension = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
     setFile(blob, `recording-${stamp}.${extension}`);
+    state.unsaved = blob;
     state.durationGuess = (Date.now() - started) / 1000;
     updateCostHint();
   };
@@ -504,13 +507,22 @@ $("btn-record-cancel").addEventListener("click", () => {
   state.record.recorder.stop();
 });
 
+// Until it is transcribed, a recording exists only in this tab. Uploads are not
+// covered because the original is still on disk.
+window.addEventListener("beforeunload", (event) => {
+  if (!state.record && !state.unsaved) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
+
 /* ---- submit and poll --------------------------------------------------- */
 
 $("btn-submit").addEventListener("click", async () => {
-  if (!activeFile()) return;
+  const file = activeFile();
+  if (!file) return;
 
   const body = new FormData();
-  body.append("file", state.file, state.fileName);
+  body.append("file", file, state.fileName);
   body.append("model", $("opt-model").value);
   body.append("engine", (selectedModel() || {}).provider === "elevenlabs" ? "elevenlabs" : "groq");
   body.append("task", $("opt-task").value);
@@ -527,7 +539,7 @@ $("btn-submit").addEventListener("click", async () => {
 
   try {
     const { job_id } = await api("/api/transcribe", { method: "POST", body });
-    pollJob(job_id);
+    pollJob(job_id, file);
   } catch (error) {
     hideProgress();
     $("btn-submit").disabled = !activeFile();
@@ -555,7 +567,7 @@ function hideProgress() {
   clearTimeout(state.polling);
 }
 
-function pollJob(jobId) {
+function pollJob(jobId, file) {
   const step = async () => {
     let job;
     try {
@@ -575,6 +587,9 @@ function pollJob(jobId) {
     $("btn-submit").disabled = !activeFile();
 
     if (job.stage === "error") { toast(job.error || "Transcription failed.", true); return; }
+
+    // Only if it is still the same recording; a newer one is not saved yet.
+    if (state.unsaved === file) state.unsaved = null;
 
     renderResult(job.result);
     refreshHistory();
@@ -738,7 +753,11 @@ document.addEventListener("click", () => { $("export-menu").hidden = true; });
 $("export-menu").addEventListener("click", (event) => {
   const fmt = event.target.dataset.fmt;
   if (!fmt || !state.current) return;
-  window.location.href = `/api/history/${state.current.id}/export?fmt=${fmt}`;
+  // A download link rather than a navigation, which would trip the leave warning.
+  const link = document.createElement("a");
+  link.href = `/api/history/${state.current.id}/export?fmt=${fmt}`;
+  link.download = "";
+  link.click();
   $("export-menu").hidden = true;
 });
 
