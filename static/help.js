@@ -14,6 +14,9 @@ usage: `
 <h3>Recording vs uploading</h3>
 <p><strong>Record</strong> captures straight from your microphone — best for dictation. <strong>Upload</strong> takes
 any audio or video file; the soundtrack is extracted for you.</p>
+<p>The ✕ next to a recording only hides it. Click <strong>Restore</strong> to bring it back. It is only
+replaced once you finish a new recording (Discard does not count) or pick another file. Until it is
+transcribed it lives only in this browser tab, so reloading or closing the tab still loses it.</p>
 <p>Browsers only grant microphone access on <span class="pill">localhost</span> or over HTTPS. If the record
 button is disabled on a remote server, that is why — put the app behind TLS, or upload files instead.</p>
 

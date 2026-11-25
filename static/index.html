@@ -80,7 +80,16 @@
           <div class="muted small" id="selected-meta"></div>
         </div>
         <audio id="selected-audio" controls></audio>
-        <button id="btn-clear" class="ghost icon" aria-label="Remove">✕</button>
+        <button id="btn-clear" class="ghost icon" aria-label="Remove"
+                title="Remove — you can restore it until you finish a new recording or pick another file">✕</button>
+      </div>
+
+      <div id="dismissed" class="dismissed" hidden>
+        <div class="dismissed-body">
+          Removed <span class="dismissed-name" id="dismissed-name"></span>
+          <div class="muted small">Kept until you finish a new recording or pick another file.</div>
+        </div>
+        <button id="btn-restore" class="ghost small-btn">Restore</button>
       </div>
     </section>
 

@@ -10,6 +10,7 @@ const state = {
   file: null,          // File or Blob awaiting transcription
   fileName: "",
   objectUrl: null,
+  dismissed: false,    // ✕ was pressed: file is hidden but kept until replaced
   record: null,        // active recording context
   settings: null,
   models: [],
@@ -287,7 +288,7 @@ function syncOptionState() {
 
 function updateCostHint() {
   const model = selectedModel();
-  const seconds = state.durationGuess || 0;
+  const seconds = activeFile() ? state.durationGuess || 0 : 0;
   if (!model || !model.price_per_hour || !seconds) { $("cost-hint").textContent = ""; return; }
   // Groq bills a 10-second minimum per request.
   const billed = Math.max(10, seconds);
@@ -319,8 +320,11 @@ document.querySelectorAll("[data-source]").forEach((tab) => {
 
 /* ---- file selection ---------------------------------------------------- */
 
+// A selected recording is only ever thrown away here, when something new takes
+// its place: a finished (not discarded) recording, or another uploaded file.
+// Since there is one slot, that also covers "transcribing something else".
 function setFile(file, name) {
-  clearFile(false);
+  releaseFile();
   state.file = file;
   state.fileName = name || file.name || "recording.webm";
   state.objectUrl = URL.createObjectURL(file);
@@ -328,8 +332,7 @@ function setFile(file, name) {
   $("selected-name").textContent = state.fileName;
   $("selected-meta").textContent = humanSize(file.size);
   $("selected-audio").src = state.objectUrl;
-  $("selected").hidden = false;
-  $("btn-submit").disabled = false;
+  renderSelected();
 
   // Duration drives the cost estimate; the element reports it once loaded.
   $("selected-audio").onloadedmetadata = () => {
@@ -342,20 +345,43 @@ function setFile(file, name) {
   };
 }
 
-function clearFile(resetUi = true) {
+function releaseFile() {
   if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
   state.file = null;
   state.objectUrl = null;
   state.durationGuess = 0;
-  if (resetUi) {
-    $("selected").hidden = true;
-    $("selected-audio").removeAttribute("src");
-    $("btn-submit").disabled = true;
-    $("cost-hint").textContent = "";
-  }
+  state.dismissed = false;
 }
 
-$("btn-clear").addEventListener("click", () => clearFile());
+// The file Transcribe would send, or null if there is none or it was dismissed.
+function activeFile() {
+  return state.file && !state.dismissed ? state.file : null;
+}
+
+function renderSelected() {
+  const active = !!activeFile();
+  $("selected").hidden = !active;
+  $("dismissed").hidden = !(state.file && state.dismissed);
+  $("dismissed-name").textContent = state.fileName;
+  $("btn-submit").disabled = !active;
+  updateCostHint();
+}
+
+// ✕ only hides the file. The recording stays in memory and can be restored
+// until a new recording is finished or another file is chosen.
+$("btn-clear").addEventListener("click", () => {
+  if (!state.file) return;
+  $("selected-audio").pause();
+  state.dismissed = true;
+  renderSelected();
+  $("btn-restore").focus();
+});
+
+$("btn-restore").addEventListener("click", () => {
+  state.dismissed = false;
+  renderSelected();
+  $("btn-clear").focus();
+});
 
 const dropzone = $("dropzone");
 dropzone.addEventListener("click", () => $("file-input").click());
@@ -363,7 +389,10 @@ dropzone.addEventListener("keydown", (event) => {
   if (event.key === "Enter" || event.key === " ") { event.preventDefault(); $("file-input").click(); }
 });
 $("file-input").addEventListener("change", (event) => {
-  if (event.target.files[0]) setFile(event.target.files[0]);
+  const file = event.target.files[0];
+  // Reset so picking the same file again (e.g. after ✕) still fires "change".
+  event.target.value = "";
+  if (file) setFile(file);
 });
 ["dragenter", "dragover"].forEach((name) =>
   dropzone.addEventListener(name, (event) => {
@@ -478,7 +507,7 @@ $("btn-record-cancel").addEventListener("click", () => {
 /* ---- submit and poll --------------------------------------------------- */
 
 $("btn-submit").addEventListener("click", async () => {
-  if (!state.file) return;
+  if (!activeFile()) return;
 
   const body = new FormData();
   body.append("file", state.file, state.fileName);
@@ -501,7 +530,7 @@ $("btn-submit").addEventListener("click", async () => {
     pollJob(job_id);
   } catch (error) {
     hideProgress();
-    $("btn-submit").disabled = false;
+    $("btn-submit").disabled = !activeFile();
     toast(error.message, true);
   }
 });
@@ -533,7 +562,7 @@ function pollJob(jobId) {
       job = await api(`/api/jobs/${jobId}`);
     } catch (error) {
       hideProgress();
-      $("btn-submit").disabled = false;
+      $("btn-submit").disabled = !activeFile();
       toast(error.message, true);
       return;
     }
@@ -543,7 +572,7 @@ function pollJob(jobId) {
     if (!job.done) { state.polling = setTimeout(step, POLL_MS); return; }
 
     hideProgress();
-    $("btn-submit").disabled = false;
+    $("btn-submit").disabled = !activeFile();
 
     if (job.stage === "error") { toast(job.error || "Transcription failed.", true); return; }
 
