@@ -124,17 +124,14 @@ async def _transcribe_chunks(
         return transcript.text, transcript.segments, transcript.language, warnings
 
     job.stage = "splitting"
-    target = audio_utils.target_seconds_for_size(
-        duration, size, settings.max_upload_bytes, float(settings.chunk_target_seconds)
+    chunks = await audio_utils.split_for_upload(
+        flac_path,
+        duration,
+        settings.max_upload_bytes,
+        float(settings.chunk_target_seconds),
+        settings.chunk_overlap_seconds,
+        workdir,
     )
-    silences = await audio_utils.detect_silences(flac_path)
-    chunks = audio_utils.plan_chunks(
-        duration, silences, target, settings.chunk_overlap_seconds
-    )
-
-    for chunk in chunks:
-        chunk.path = workdir / f"chunk_{chunk.index:03d}.flac"
-        await audio_utils.cut_chunk(flac_path, chunk, chunk.path)
 
     job.stage = "transcribing"
     job.chunks_total = len(chunks)

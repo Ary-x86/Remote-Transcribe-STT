@@ -101,6 +101,88 @@ async def test_audio() -> None:
         check("short audio stays as one chunk", len(single) == 1)
 
 
+async def _packet_durations(path: Path) -> list[int]:
+    proc = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "error", "-show_entries", "packet=duration",
+        "-of", "csv=p=0", str(path),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    out, _ = await proc.communicate()
+    return [int(line) for line in out.decode().split() if line.strip().isdigit()]
+
+
+async def _sample_format(path: Path) -> str:
+    proc = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=sample_fmt", "-of", "csv=p=0", str(path),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    out, _ = await proc.communicate()
+    return out.decode().strip()
+
+
+async def test_split_fits_upload_cap() -> None:
+    """A recording that is half silence, half noise: the average bitrate says
+    one chunk size, the noisy half needs much smaller ones. Every chunk sent
+    must still fit under the cap."""
+    print("\naudio: encoding / every chunk fits the upload cap")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmpdir = Path(tmp)
+        raw = tmpdir / "raw.wav"
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-nostdin", "-y",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono,atrim=duration=240",
+            "-f", "lavfi", "-i", "anoisesrc=d=240:c=white:r=48000:a=0.3",
+            "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1[out]",
+            "-map", "[out]", "-c:a", "pcm_f32le", str(raw),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+        await proc.communicate()
+
+        flac = tmpdir / "audio.flac"
+        await A.to_flac(raw, flac)
+        check("float input is stored as 16-bit", await _sample_format(flac) == "s16",
+              await _sample_format(flac))
+        blocks = await _packet_durations(flac)
+        check("FLAC uses fixed 4096-sample blocks",
+              bool(blocks) and all(b == 4096 for b in blocks[:-1]),
+              f"block sizes {sorted(set(blocks))[:5]}")
+
+        # An odd seek offset used to make ffmpeg hand the encoder 16-sample
+        # frames, each written as its own FLAC block.
+        odd = A.Chunk(0, 300.0, 330.0, 300.199, 330.0)
+        cut = tmpdir / "odd.flac"
+        await A.cut_chunk(flac, odd, cut)
+        cut_blocks = await _packet_durations(cut)
+        check("a cut at an odd offset keeps 4096-sample blocks",
+              bool(cut_blocks) and all(b == 4096 for b in cut_blocks[:-1]),
+              f"block sizes {sorted(set(cut_blocks))[:5]}")
+
+        duration = float((await A.probe(flac))["duration"])
+        max_bytes = 2_000_000
+        # Precondition: cutting by the average bitrate alone overflows the cap.
+        first_guess = A.target_seconds_for_size(duration, flac.stat().st_size, max_bytes, 600.0)
+        naive = A.plan_chunks(duration, await A.detect_silences(flac), first_guess, 2.0)
+        naive_sizes = []
+        for chunk in naive:
+            out = tmpdir / f"naive_{chunk.index}.flac"
+            await A.cut_chunk(flac, chunk, out)
+            naive_sizes.append(out.stat().st_size)
+        check("the average-bitrate guess alone would overflow", max(naive_sizes) > max_bytes,
+              f"sizes {[round(s / 1e6, 2) for s in naive_sizes]}")
+
+        work = tmpdir / "chunks"
+        work.mkdir()
+        chunks = await A.split_for_upload(flac, duration, max_bytes, 600.0, 2.0, work)
+        sizes = [c.path.stat().st_size for c in chunks if c.path]
+        check("every chunk fits under the cap", all(s <= max_bytes for s in sizes),
+              f"sizes {[round(s / 1e6, 2) for s in sizes]}")
+        check("re-split chunks still tile the timeline",
+              chunks[0].start == 0.0 and abs(chunks[-1].end - duration) < 0.01
+              and all(abs(chunks[i].end - chunks[i + 1].start) < 1e-6
+                      for i in range(len(chunks) - 1)))
+
+
 def test_stitch() -> None:
     print("\nstitch: overlap de-duplication and timeline offsets")
     # Two chunks; chunk 1 is cut 2 s early, so its first segment is a
@@ -273,6 +355,7 @@ async def main() -> int:
     test_size_targeting()
     test_formats()
     await test_audio()
+    await test_split_fits_upload_cap()
 
     print()
     if failures:

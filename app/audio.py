@@ -1,8 +1,8 @@
 """ffmpeg-backed audio handling: probe, normalise, split, stitch.
 
 Groq's upload cap is 25 MB on the free tier. Their recommended 16 kHz mono
-FLAC encoding still runs roughly 60 MB per hour of speech, so anything past
-~25 minutes has to be split. We cut at natural silences so a boundary rarely
+FLAC encoding still runs roughly 50 MB per hour of speech, so anything past
+~30 minutes has to be split. We cut at natural silences so a boundary rarely
 lands mid-word, and overlap each cut so Whisper never starts cold on a
 half-spoken syllable.
 """
@@ -22,6 +22,19 @@ from .engines.base import Segment, Transcript, Word
 # cut on. -30 dB is forgiving enough to find gaps in a noisy room recording.
 SILENCE_NOISE_DB = "-30dB"
 SILENCE_MIN_DURATION = 0.5
+
+# Output settings for every FLAC we make. Whisper decodes to 16 kHz mono 16-bit
+# itself, so extra bits only make the upload bigger. The block size is fixed
+# because recent ffmpeg otherwise writes one FLAC block per decoded frame, and
+# after a seek or from an Opus recording those frames can be 16 samples long,
+# which bloated one 9-minute chunk to 35 MB instead of 8.
+FLAC_OUTPUT = ("-ar", "16000", "-ac", "1", "-sample_fmt", "s16",
+               "-c:a", "flac", "-frame_size", "4096")
+
+# Shortest chunk we will plan, and how many times we re-plan when a cut chunk
+# still comes out over the upload cap.
+MIN_CHUNK_SECONDS = 30.0
+MAX_SPLIT_ROUNDS = 4
 
 _SILENCE_START_RE = re.compile(r"silence_start:\s*(-?[\d.]+)")
 _SILENCE_END_RE = re.compile(r"silence_end:\s*(-?[\d.]+)")
@@ -88,7 +101,7 @@ async def to_flac(src: str | Path, dst: str | Path) -> Path:
     """
     code, _, err = await _run(
         "ffmpeg", "-nostdin", "-y", "-i", str(src),
-        "-ar", "16000", "-ac", "1", "-map", "0:a", "-c:a", "flac",
+        "-map", "0:a", *FLAC_OUTPUT,
         str(dst),
     )
     if code != 0:
@@ -196,7 +209,7 @@ async def cut_chunk(src: str | Path, chunk: Chunk, dst: str | Path) -> Path:
         "-ss", f"{chunk.cut_start:.3f}",
         "-i", str(src),
         "-t", f"{chunk.cut_duration:.3f}",
-        "-ar", "16000", "-ac", "1", "-c:a", "flac",
+        *FLAC_OUTPUT,
         str(dst),
     )
     if code != 0:
@@ -214,7 +227,43 @@ def target_seconds_for_size(
     bytes_per_second = size_bytes / duration
     # 0.9 leaves headroom for FLAC's per-chunk overhead and bitrate variance.
     fits = (max_bytes * 0.9) / bytes_per_second
-    return max(30.0, min(ceiling_seconds, fits))
+    return max(MIN_CHUNK_SECONDS, min(ceiling_seconds, fits))
+
+
+async def split_for_upload(
+    src: Path,
+    duration: float,
+    max_bytes: int,
+    ceiling_seconds: float,
+    overlap: float,
+    workdir: Path,
+) -> list[Chunk]:
+    """Plan and cut chunks that each fit under max_bytes.
+
+    The first plan assumes the whole file's average bitrate, but a stretch
+    that compresses worse (noise, music, a boundary that wandered to a far
+    silence) can still come out too big. So every cut is measured, and if any
+    is over the cap the target shrinks by the worst overshoot and the whole
+    file is re-cut, rather than sending a piece the API will refuse.
+    """
+    target = target_seconds_for_size(duration, src.stat().st_size, max_bytes, ceiling_seconds)
+    silences = await detect_silences(src)
+
+    for _ in range(MAX_SPLIT_ROUNDS):
+        chunks = plan_chunks(duration, silences, target, overlap)
+        sizes: list[int] = []
+        for chunk in chunks:
+            chunk.path = workdir / f"chunk_{chunk.index:03d}.flac"
+            await cut_chunk(src, chunk, chunk.path)
+            sizes.append(chunk.path.stat().st_size)
+
+        biggest = max(sizes)
+        if biggest <= max_bytes or target <= MIN_CHUNK_SECONDS:
+            break
+        target = max(MIN_CHUNK_SECONDS, target * (max_bytes * 0.9) / biggest)
+
+    # Anything still too big is reported per chunk by the engine.
+    return chunks
 
 
 def _normalise(text: str) -> str:
