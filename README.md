@@ -59,6 +59,33 @@ and on your Desktop. Clicking it opens a terminal, activates the venv,
 starts the server, and opens the browser. See
 [`linux/README.md`](linux/README.md).
 
+### From your phone
+
+Set `PHONE_ACCESS=true` in `.env` and start the server however you normally
+do. On startup it prints the address to open on
+your phone, with a QR code if `qrencode` is installed:
+
+```
+  On your phone, open:
+      https://192.168.1.23:8443      (Same Wi-Fi)
+      https://100.101.102.103:8443   (Tailscale)
+```
+
+The 📱 button in the app's top bar shows the same thing. Your PC keeps
+using <http://localhost:8080> exactly as before; the phone gets its own HTTPS
+listener on `PHONE_PORT` (default 8443), because browsers only allow the
+microphone over HTTPS.
+
+The certificate is self-signed (made once with `openssl` and kept in
+`data/tls/`), so the first visit shows a "connection isn't private" warning.
+Tap **Advanced → Proceed** on Android or **Show Details → visit this
+website** on iPhone. The phone has to be on the same Wi-Fi, or on Tailscale
+if you use it.
+
+> **Set `APP_PASSWORD` if you use this on a network you don't control.**
+> Without it, anyone on the same Wi-Fi can open the app, read your
+> transcripts, and spend your Groq credits.
+
 ### With Docker
 
 ```bash
@@ -103,6 +130,8 @@ Everything lives in `.env`. Only `GROQ_API_KEY` is required.
 | `KEEP_AUDIO` | `true` | Set `false` to keep transcripts but never store recordings. |
 | `HISTORY_RETENTION_DAYS` | `30` | Age at which old transcripts are pruned. `0` keeps everything. |
 | `DATA_DIR` | `./data` | Where the database and audio live. |
+| `PHONE_ACCESS` | `false` | Also serve the app to phones on your network over HTTPS. See [From your phone](#from-your-phone). |
+| `PHONE_PORT` | `8443` | Port for that phone listener. |
 
 The API key is only ever used server-side. It is never sent to the browser and
 never written to the database.

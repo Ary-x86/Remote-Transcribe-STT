@@ -189,6 +189,7 @@ async function loadSettings() {
       preset.id === "raw" ? "Cleanup…" : `Re-run: ${preset.label}`, preset.id));
   }
   updateCleanupHint();
+  setupPhoneButton();
 
   const banners = [];
   if (!state.settings.groq_configured) {
@@ -854,6 +855,59 @@ function showHelp(section) {
   $("help-body").scrollTop = 0;
 }
 
+/* ---- open on your phone ------------------------------------------------- */
+
+// Only offered on the PC itself; on the phone there is nothing to scan.
+function setupPhoneButton() {
+  const urls = state.settings.phone_urls || [];
+  const onThisPc = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  $("btn-phone").hidden = !(urls.length && onThisPc);
+}
+
+function showPhone() {
+  const urls = state.settings.phone_urls || [];
+  const body = $("phone-body");
+  body.innerHTML = "";
+
+  const qr = document.createElement("img");
+  qr.className = "phone-qr";
+  qr.alt = `QR code for ${urls[0].url}`;
+  qr.src = `/api/phone/qr.svg?i=0&t=${Date.now()}`;
+  qr.onerror = () => qr.remove();   // qrencode not installed: the address alone will do
+  body.append(qr);
+
+  const intro = document.createElement("p");
+  intro.textContent = "Scan the code, or type this into your phone's browser:";
+  body.append(intro);
+  for (const entry of urls) {
+    const row = document.createElement("div");
+    row.className = "phone-url";
+    const code = document.createElement("code");
+    code.textContent = entry.url;
+    const label = document.createElement("span");
+    label.className = "muted small";
+    label.textContent = entry.label;
+    row.append(code, label);
+    body.append(row);
+  }
+
+  const notes = document.createElement("p");
+  notes.className = "muted small";
+  notes.textContent = state.settings.phone_secure
+    ? "The first time, your phone warns that the connection isn't private. That's this app's own " +
+      "certificate: tap Advanced → Proceed (Android) or Show Details → visit this website (iPhone)." +
+      (state.settings.phone_login ? " Then sign in with your app password." : "")
+    : "This is plain HTTP, so the phone can upload files but can't record. Install openssl and restart for HTTPS.";
+  body.append(notes);
+  $("phone").hidden = false;
+}
+
+$("btn-phone").addEventListener("click", showPhone);
+$("btn-phone-close").addEventListener("click", () => { $("phone").hidden = true; });
+$("phone").addEventListener("click", (event) => {
+  if (event.target === $("phone")) $("phone").hidden = true;
+});
+
 $("btn-help").addEventListener("click", () => { $("help").hidden = false; showHelp("usage"); });
 $("btn-help-close").addEventListener("click", () => { $("help").hidden = true; });
 $("help").addEventListener("click", (event) => {
@@ -866,6 +920,7 @@ document.querySelectorAll("[data-help]").forEach((tab) => {
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   if (!$("help").hidden) $("help").hidden = true;
+  else if (!$("phone").hidden) $("phone").hidden = true;
   else if (!$("drawer").hidden) closeDrawer();
 });
 

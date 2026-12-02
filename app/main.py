@@ -22,6 +22,7 @@ from .config import PROJECT_ROOT, Settings, StartupError, check_ffmpeg, get_sett
 from .engines.base import EngineError, TranscribeOptions
 from .engines.groq import GroqEngine
 from .jobs import JobRegistry, PipelineRequest, run_pipeline
+from .phone import PhoneAccess, qr_svg
 from .postprocess import preset_options, run_cleanup
 from .store import Store, segments_from_json
 
@@ -30,6 +31,7 @@ DIARIZATION_MODES = {"off", "llm", "acoustic"}
 TASKS = {"transcribe", "translate"}
 
 registry = JobRegistry()
+phone = PhoneAccess()
 _store: Store | None = None
 
 
@@ -57,7 +59,11 @@ async def lifespan(app: FastAPI):
             "  APP_PASSWORD is blank, so there is no login gate. Only do this "
             "on localhost or a private network.\n"
         )
-    yield
+    await phone.start(app, settings)
+    try:
+        yield
+    finally:
+        await phone.stop()
 
 
 app = FastAPI(title="Remote Transcribe", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -115,7 +121,21 @@ async def read_settings(settings: Settings = Depends(get_settings)):
         "max_upload_mb": round(settings.max_upload_bytes / 1e6, 1),
         "keep_audio": settings.keep_audio,
         "cleanup_presets": preset_options(),
+        "phone_urls": phone.urls,
+        "phone_secure": phone.secure,
+        "phone_login": settings.auth_enabled,
     }
+
+
+@app.get("/api/phone/qr.svg", dependencies=[Depends(require_auth)])
+async def phone_qr(i: int = 0):
+    """QR code for one of the phone addresses, so it can be scanned off the PC screen."""
+    if not 0 <= i < len(phone.urls):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Phone access is off.")
+    svg = qr_svg(phone.urls[i]["url"])
+    if svg is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "qrencode is not installed.")
+    return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/models", dependencies=[Depends(require_auth)])

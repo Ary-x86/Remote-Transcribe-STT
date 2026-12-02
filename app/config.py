@@ -67,6 +67,8 @@ class Settings:
     keep_audio: bool
     history_retention_days: int
     data_dir: Path
+    phone_access: bool
+    phone_port: int
 
     @property
     def auth_enabled(self) -> bool:
@@ -122,6 +124,8 @@ def get_settings() -> Settings:
         keep_audio=_bool("KEEP_AUDIO", True),
         history_retention_days=_int("HISTORY_RETENTION_DAYS", 30),
         data_dir=data_dir,
+        phone_access=_bool("PHONE_ACCESS", False),
+        phone_port=_int("PHONE_PORT", 8443),
     )
 
 

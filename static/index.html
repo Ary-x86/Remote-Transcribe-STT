@@ -29,6 +29,7 @@
     <div class="brand"><span class="brand-mark">🎙️</span> Remote Transcribe</div>
     <div class="topbar-actions">
       <button id="btn-history" class="ghost" title="Past transcriptions">History</button>
+      <button id="btn-phone" class="ghost icon" title="Open on your phone" aria-label="Open on your phone" hidden>📱</button>
       <button id="btn-help" class="ghost icon" title="Help and model guide" aria-label="Help">?</button>
       <button id="btn-logout" class="ghost icon" title="Sign out" aria-label="Sign out" hidden>⏻</button>
     </div>
@@ -224,6 +225,17 @@
   <div class="drawer-body" id="history-list"></div>
 </aside>
 <div class="scrim" id="scrim" hidden></div>
+
+<!-- Phone modal ------------------------------------------------------------->
+<div class="overlay" id="phone" hidden>
+  <div class="modal phone-modal">
+    <div class="modal-head">
+      <strong>Open on your phone</strong>
+      <button class="ghost icon" id="btn-phone-close" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="phone-body"></div>
+  </div>
+</div>
 
 <!-- Help modal -------------------------------------------------------------->
 <div class="overlay" id="help" hidden>
