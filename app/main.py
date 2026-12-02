@@ -345,6 +345,30 @@ async def rename_speakers(
     return store.get(record_id)
 
 
+MAX_EDIT_CHARS = 2_000_000
+
+
+@app.post("/api/history/{record_id}/edit", dependencies=[Depends(require_auth)])
+async def save_edit(record_id: str, request: Request, store: Store = Depends(get_store)):
+    """Save corrected text as a new history entry, leaving the original intact."""
+    try:
+        payload = await request.json()
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Send the edited text as JSON.")
+    text = str(payload.get("text") or "").replace("\r\n", "\n").strip()
+    if not text:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The transcript can't be empty.")
+    if len(text) > MAX_EDIT_CHARS:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That text is too long to save.")
+
+    new_id = store.save_edit(record_id, text)
+    if new_id is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such transcript.")
+    return store.get(new_id)
+
+
 @app.get("/api/history/{record_id}/export", dependencies=[Depends(require_auth)])
 async def export(record_id: str, fmt: str = "txt", store: Store = Depends(get_store)):
     if fmt not in formats.EXTENSIONS:

@@ -51,6 +51,12 @@ there are two options here, and they are not equivalent:</p>
       about five times as much per hour. Use it when attribution has to be right.</li>
 </ul>
 <p>Either way you can rename speakers by clicking a label in the Speakers tab.</p>
+
+<h3>Fixing mistakes</h3>
+<p>Click <strong>✎ Edit</strong> above the transcript, correct the text, and press <strong>Save as new
+entry</strong> (or Ctrl+Enter). The corrected version is saved as a new entry in History, marked
+<em>edited</em>, and the original stays exactly as it was. When no cleanup is applied, your corrections
+also show up in the Timestamps tab and in subtitle exports.</p>
 `,
 
 models: `

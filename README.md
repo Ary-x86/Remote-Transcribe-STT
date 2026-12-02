@@ -26,6 +26,9 @@ GPU that normally runs Whisper locally. Groq serves the same
   kept.
 - **History.** Every transcript is saved with its audio, so you can replay it,
   re-run cleanup with a different preset, or export it later.
+- **Fix mistakes by hand.** ✎ Edit opens the text for editing. Saving makes a
+  new History entry and keeps the original, and on an uncleaned transcript the
+  corrections carry through to the timestamps and subtitle exports.
 - **Exports.** Plain text, SRT, WebVTT, or the raw JSON with word timings.
 
 ## Quick start
@@ -229,5 +232,6 @@ app/
   postprocess.py  LLM speaker labelling and cleanup presets
   store.py        SQLite history
   formats.py      txt / srt / vtt / json
+  edits.py        carry hand edits onto the timed segments
 static/           the frontend: no framework, no build step
 ```

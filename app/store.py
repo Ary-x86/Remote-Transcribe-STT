@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .edits import realign
 from .engines.base import Segment, Word
 
 SCHEMA = """
@@ -101,6 +104,7 @@ class Store:
         warnings: list[str],
         options: dict[str, Any],
         audio_bytes: bytes | None = None,
+        audio_from: Path | None = None,
         audio_suffix: str = ".flac",
         audio_mime: str = "audio/flac",
     ) -> str:
@@ -109,6 +113,15 @@ class Store:
         if audio_bytes:
             audio_filename = f"{record_id}{audio_suffix}"
             (self.audio_dir / audio_filename).write_bytes(audio_bytes)
+        elif audio_from is not None:
+            audio_filename = f"{record_id}{audio_suffix}"
+            target = self.audio_dir / audio_filename
+            # A hard link shares the bytes, so an edited copy of a long recording
+            # costs no disk space and deleting either entry leaves the other's audio.
+            try:
+                os.link(audio_from, target)
+            except OSError:
+                shutil.copyfile(audio_from, target)
 
         with _connect(self.db_path) as connection:
             connection.execute(
@@ -135,11 +148,18 @@ class Store:
         with _connect(self.db_path) as connection:
             rows = connection.execute(
                 """SELECT id, created_at, title, engine, model, task, language,
-                          duration, audio_filename
-                   FROM transcripts ORDER BY created_at DESC LIMIT ?""",
+                          duration, audio_filename, options_json
+                   FROM transcripts ORDER BY created_at DESC, rowid DESC LIMIT ?""",
                 (limit,),
             ).fetchall()
-        return [{**dict(row), "has_audio": bool(row["audio_filename"])} for row in rows]
+        items = []
+        for row in rows:
+            item = dict(row)
+            options = json.loads(item.pop("options_json") or "{}")
+            item["has_audio"] = bool(row["audio_filename"])
+            item["edited"] = bool(options.get("edited_from"))
+            items.append(item)
+        return items
 
     def get(self, record_id: str) -> dict[str, Any] | None:
         with _connect(self.db_path) as connection:
@@ -155,6 +175,37 @@ class Store:
         record["options"] = json.loads(record.pop("options_json") or "{}")
         record["has_audio"] = bool(record.get("audio_filename"))
         return record
+
+    def save_edit(self, record_id: str, text: str) -> str | None:
+        """Save hand-edited text as a new entry. The original stays as it was."""
+        record = self.get(record_id)
+        if record is None:
+            return None
+
+        segments = segments_from_json(json.dumps(record["segments"]))
+        # Cleaned text is an LLM rewrite that no longer lines up word for word
+        # with the segments, so only an edit of the raw text can be carried
+        # onto the timestamps; otherwise they keep the original wording.
+        if not record.get("clean_text"):
+            segments = realign(segments, text)
+
+        audio = self.audio_path(record_id)
+        return self.save(
+            raw_text=text,
+            clean_text=None,
+            cleanup_preset="raw",
+            segments=segments,
+            engine=record["engine"],
+            model=record["model"],
+            task=record["task"],
+            language=record["language"],
+            duration=record["duration"],
+            warnings=record["warnings"],
+            options={**record["options"], "edited_from": record_id},
+            audio_from=audio,
+            audio_suffix=audio.suffix if audio else ".flac",
+            audio_mime=record.get("audio_mime") or "audio/flac",
+        )
 
     def update_cleanup(self, record_id: str, clean_text: str, preset: str) -> None:
         """Store a cleanup result, or clear it when reverting to raw.

@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import audio as A  # noqa: E402
 from app import formats  # noqa: E402
+from app.edits import realign  # noqa: E402
+from app.store import Store  # noqa: E402
 from app.engines.base import Segment, Transcript, Word  # noqa: E402
 
 failures: list[str] = []
@@ -348,12 +350,106 @@ def test_stitch_partial_failure() -> None:
           abs(segments[-1].start - 120.0) < 1e-6, str(segments[-1].start))
 
 
+def test_realign() -> None:
+    print("\nedits: carry hand edits onto timed segments")
+    plain = [Segment(0.0, 2.0, "Hello wrld."), Segment(2.0, 4.0, "This is a test."),
+             Segment(4.0, 6.0, "Um, okay.")]
+    out = realign(plain, formats.to_text(plain).replace("wrld", "world"))
+    check("a fixed typo lands in its own segment",
+          [s.text for s in out] == ["Hello world.", "This is a test.", "Um, okay."],
+          f"{[s.text for s in out]}")
+    check("timings are unchanged", [(s.start, s.end) for s in out] == [(0, 2), (2, 4), (4, 6)])
+
+    out = realign(plain, "Hello wrld. This is a test.")
+    check("a segment whose words were all deleted is dropped",
+          [s.text for s in out] == ["Hello wrld.", "This is a test."], f"{[s.text for s in out]}")
+
+    out = realign(plain, "Hello wrld. This is really a test. Um, okay.")
+    check("an inserted word joins the segment it was typed into",
+          out[1].text == "This is really a test.", out[1].text)
+
+    words = [Segment(0.0, 1.0, "Hi there", words=[Word(0.0, 0.5, "Hi"), Word(0.5, 1.0, "there")]),
+             Segment(1.0, 2.0, "bye", words=[Word(1.0, 2.0, "bye")])]
+    out = realign(words, "Hi there bye now")
+    check("word timings are kept where the text is unchanged and cleared where it changed",
+          len(out[0].words) == 2 and out[1].words == [] and out[1].text == "bye now")
+
+    spoken = [Segment(0.0, 2.0, "Hello there.", speaker="Speaker 1"),
+              Segment(2.0, 4.0, "Hi, how are you?", speaker="Speaker 2"),
+              Segment(4.0, 6.0, "Grate thanks.", speaker="Speaker 2")]
+    text = formats.to_text(spoken)
+    out = realign(spoken, text.replace("Grate", "Great"))
+    check("with speaker labels, the label text stays out of the segments",
+          [s.text for s in out] == ["Hello there.", "Hi, how are you?", "Great thanks."]
+          and [s.speaker for s in out] == ["Speaker 1", "Speaker 2", "Speaker 2"],
+          f"{[s.text for s in out]}")
+    out = realign(spoken, text.replace("Speaker 1:", "Aryan:"))
+    check("retyping a speaker label leaves every segment's text alone",
+          [s.text for s in out] == [s.text for s in spoken], f"{[s.text for s in out]}")
+
+
+def test_store_edit() -> None:
+    print("\nhistory: an edit is saved as a new entry")
+    with tempfile.TemporaryDirectory() as tmp:
+        store = Store(Path(tmp) / "t.db", Path(tmp) / "audio")
+        segments = [Segment(0.0, 2.0, "Hello wrld."), Segment(2.0, 4.0, "Bye.")]
+        original = store.save(
+            raw_text="Hello wrld. Bye.", clean_text=None, cleanup_preset="raw",
+            segments=segments, engine="groq", model="whisper-large-v3", task="transcribe",
+            language="English", duration=4.0, warnings=["Minute 1-2 is missing"],
+            options={"source": "a.webm"}, audio_bytes=b"fLaC-audio",
+        )
+        edited = store.save_edit(original, "Hello world. Bye.")
+        check("save_edit returns a new id", edited is not None and edited != original)
+
+        before, after = store.get(original), store.get(edited)
+        check("the original is unchanged", before["raw_text"] == "Hello wrld. Bye."
+              and before["segments"][0]["text"] == "Hello wrld.")
+        check("the copy has the edited text and segments",
+              after["raw_text"] == "Hello world. Bye."
+              and after["segments"][0]["text"] == "Hello world.")
+        check("the copy keeps model, duration and warnings",
+              after["model"] == "whisper-large-v3" and after["duration"] == 4.0
+              and after["warnings"] == ["Minute 1-2 is missing"])
+        check("the copy remembers where it came from",
+              after["options"].get("edited_from") == original
+              and after["options"].get("source") == "a.webm")
+
+        listed = store.list()
+        check("the copy is listed first and marked edited",
+              [i["id"] for i in listed] == [edited, original]
+              and listed[0]["edited"] and not listed[1]["edited"])
+
+        copy_audio = store.audio_path(edited)
+        check("the copy shares the audio", copy_audio is not None
+              and copy_audio.read_bytes() == b"fLaC-audio"
+              and copy_audio != store.audio_path(original))
+        store.delete(original)
+        check("deleting the original keeps the copy's audio",
+              store.audio_path(edited) is not None
+              and store.audio_path(edited).read_bytes() == b"fLaC-audio")
+
+        cleaned = store.save(
+            raw_text="um so hello", clean_text="So, hello.", cleanup_preset="clean",
+            segments=[Segment(0.0, 1.0, "um so hello")], engine="groq", model="m",
+            task="transcribe", language=None, duration=1.0, warnings=[], options={},
+        )
+        copy = store.get(store.save_edit(cleaned, "So, hello there."))
+        check("editing cleaned text keeps the original segments and resets cleanup",
+              copy["raw_text"] == "So, hello there." and copy["clean_text"] is None
+              and copy["cleanup_preset"] == "raw"
+              and copy["segments"][0]["text"] == "um so hello")
+        check("save_edit on a missing id returns None", store.save_edit("nope", "x") is None)
+
+
 async def main() -> int:
     test_stitch()
     test_stitch_boundary_skew()
     test_stitch_partial_failure()
     test_size_targeting()
     test_formats()
+    test_realign()
+    test_store_edit()
     await test_audio()
     await test_split_fits_upload_cap()
 

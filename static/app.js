@@ -16,6 +16,7 @@ const state = {
   settings: null,
   models: [],
   current: null,       // the transcript record on screen
+  editing: false,      // the Text view is open for editing
   polling: null,
 };
 
@@ -511,7 +512,7 @@ $("btn-record-cancel").addEventListener("click", () => {
 // Until it is transcribed, a recording exists only in this tab. Uploads are not
 // covered because the original is still on disk.
 window.addEventListener("beforeunload", (event) => {
-  if (!state.record && !state.unsaved) return;
+  if (!state.record && !state.unsaved && !editDirty()) return;
   event.preventDefault();
   event.returnValue = "";
 });
@@ -592,6 +593,11 @@ function pollJob(jobId, file) {
     // Only if it is still the same recording; a newer one is not saved yet.
     if (state.unsaved === file) state.unsaved = null;
 
+    if (editDirty()) {
+      refreshHistory();
+      toast("The new transcript is ready in History. Your edit is still open.");
+      return;
+    }
     renderResult(job.result);
     refreshHistory();
     if ($("opt-autocopy").checked) copyResult(true);
@@ -606,6 +612,7 @@ function displayText(record) {
 }
 
 function renderResult(record) {
+  setEditing(false);
   state.current = record;
   $("result").hidden = false;
 
@@ -620,6 +627,7 @@ function renderResult(record) {
   if (record.model) meta.push(record.model);
   if (record.language) meta.push(`language: ${record.language}`);
   if (record.task === "translate") meta.push("translated to English");
+  if ((record.options || {}).edited_from) meta.push("edited");
   const words = displayText(record).trim().split(/\s+/).filter(Boolean).length;
   if (words) meta.push(`${words.toLocaleString()} words`);
   $("result-meta").textContent = meta.join(" · ");
@@ -721,6 +729,88 @@ document.querySelectorAll("[data-view]").forEach((tab) => {
   tab.addEventListener("click", () => showView(tab.dataset.view));
 });
 
+/* ---- edit --------------------------------------------------------------- */
+
+// Saving never changes the transcript on screen: it becomes a new History
+// entry, so the original is always there to go back to.
+function editDirty() {
+  return state.editing && !!state.current &&
+    $("transcript-edit").value !== displayText(state.current);
+}
+
+function fitEditor() {
+  // The Save bar sticks just under the app's own sticky top bar.
+  const topbar = document.querySelector(".topbar");
+  document.documentElement.style.setProperty("--topbar-h", `${topbar.offsetHeight}px`);
+  const area = $("transcript-edit");
+  area.style.height = "auto";
+  area.style.height = `${area.scrollHeight + 2}px`;
+}
+
+function setEditing(on) {
+  state.editing = on;
+  $("result").classList.toggle("editing", on);
+  $("transcript").hidden = on;
+  $("transcript-edit").hidden = !on;
+  $("result-tabs").hidden = on;
+  $("result-actions").hidden = on;
+  $("edit-label").hidden = !on;
+  $("edit-actions").hidden = !on;
+  $("btn-edit-save").disabled = false;
+  if (!on) $("transcript-edit").value = "";
+}
+
+function startEdit() {
+  if (!state.current) return;
+  showView("text");
+  setEditing(true);
+  const area = $("transcript-edit");
+  area.value = displayText(state.current);
+  fitEditor();
+  area.focus({ preventScroll: true });
+  area.setSelectionRange(0, 0);
+}
+
+function cancelEdit() {
+  setEditing(false);
+}
+
+async function saveEdit() {
+  if (!state.current || !state.editing) return;
+  const text = $("transcript-edit").value;
+  if (!text.trim()) { toast("The transcript can't be empty.", true); return; }
+  if (!editDirty()) { cancelEdit(); toast("No changes to save"); return; }
+
+  $("btn-edit-save").disabled = true;
+  try {
+    const record = await api(`/api/history/${state.current.id}/edit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    renderResult(record);
+    refreshHistory();
+    toast("Saved as a new entry in History");
+  } catch (error) {
+    $("btn-edit-save").disabled = false;
+    toast(error.message, true);
+  }
+}
+
+$("btn-edit").addEventListener("click", startEdit);
+$("btn-edit-cancel").addEventListener("click", cancelEdit);
+$("btn-edit-save").addEventListener("click", saveEdit);
+$("transcript-edit").addEventListener("input", fitEditor);
+$("transcript-edit").addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && (event.key === "Enter" || event.key === "s")) {
+    event.preventDefault();
+    saveEdit();
+  } else if (event.key === "Escape" && !editDirty()) {
+    cancelEdit();
+  }
+});
+window.addEventListener("resize", () => { if (state.editing) fitEditor(); });
+
 /* ---- copy and export --------------------------------------------------- */
 
 async function copyResult(silentOnFail = false) {
@@ -803,7 +893,7 @@ async function refreshHistory() {
       <div class="history-item" data-id="${item.id}">
         <div class="history-title">${escapeHtml(item.title)}</div>
         <div class="history-meta">
-          <span>${when} · ${clock(item.duration)} · ${escapeHtml(item.model)}</span>
+          <span>${when} · ${clock(item.duration)} · ${escapeHtml(item.model)}${item.edited ? ' · <span class="history-edited">✎ edited</span>' : ""}</span>
           <button class="history-del" data-del="${item.id}" title="Delete">✕</button>
         </div>
       </div>`;
@@ -812,6 +902,7 @@ async function refreshHistory() {
   list.querySelectorAll(".history-item").forEach((el) => {
     el.addEventListener("click", async (event) => {
       if (event.target.dataset.del) return;
+      if (editDirty() && !confirm("Discard your unsaved edit?")) return;
       try {
         renderResult(await api(`/api/history/${el.dataset.id}`));
         closeDrawer();
@@ -828,6 +919,7 @@ async function refreshHistory() {
       try {
         await api(`/api/history/${id}`, { method: "DELETE" });
         if (state.current && state.current.id === id) {
+          setEditing(false);
           $("result").hidden = true;
           state.current = null;
         }

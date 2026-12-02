@@ -182,13 +182,19 @@
     <!-- Result ------------------------------------------------------------->
     <section class="card result" id="result" hidden>
       <div class="result-head">
-        <div class="tabs small" role="tablist">
+        <div class="tabs small" role="tablist" id="result-tabs">
           <button class="tab active" data-view="text" role="tab">Text</button>
           <button class="tab" data-view="speakers" role="tab" hidden>Speakers</button>
           <button class="tab" data-view="timestamps" role="tab">Timestamps</button>
         </div>
-        <div class="result-actions">
+        <div class="edit-label" id="edit-label" hidden>
+          <strong>Editing</strong>
+          <span class="muted small">Saves as a new entry in History. The original stays.</span>
+        </div>
+        <div class="result-actions" id="result-actions">
           <select id="result-cleanup" class="inline-select" title="Re-run cleanup"></select>
+          <button id="btn-edit" class="ghost small-btn"
+                  title="Fix mistakes in the text. Saving makes a new entry in History; the original stays.">✎ Edit</button>
           <button id="btn-copy" class="primary small-btn">Copy</button>
           <div class="dropdown">
             <button class="ghost small-btn" id="btn-export">Export ▾</button>
@@ -200,12 +206,20 @@
             </div>
           </div>
         </div>
+        <div class="result-actions" id="edit-actions" hidden>
+          <button id="btn-edit-cancel" class="ghost small-btn">Cancel</button>
+          <button id="btn-edit-save" class="primary small-btn" title="Ctrl+Enter">Save as new entry</button>
+        </div>
       </div>
 
       <div class="result-meta muted small" id="result-meta"></div>
       <div id="result-warnings"></div>
 
-      <div class="view" id="view-text"><div class="transcript" id="transcript"></div></div>
+      <div class="view" id="view-text">
+        <div class="transcript" id="transcript"></div>
+        <textarea class="transcript transcript-edit" id="transcript-edit" hidden
+                  aria-label="Edit the transcript"></textarea>
+      </div>
       <div class="view" id="view-speakers" hidden>
         <div class="notice" id="speaker-notice"></div>
         <div class="turns" id="turns"></div>

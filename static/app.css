@@ -55,7 +55,7 @@ code { font-family: var(--mono); font-size: .9em; background: var(--surface-2);
 .ghost:hover { color: var(--text); border-color: #3a444f; background: var(--surface-2); }
 .ghost.icon { width: 34px; padding: 0; height: 34px; display: grid; place-items: center;
               border-radius: 50%; font-size: 15px; }
-.small-btn { padding: .35rem .7rem; font-size: 13px; }
+.small-btn { padding: .35rem .7rem; font-size: 13px; white-space: nowrap; }
 
 /* ---- Layout ------------------------------------------------------------- */
 
@@ -213,6 +213,15 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
 .transcript { white-space: pre-wrap; line-height: 1.7; font-size: 15.5px; word-wrap: break-word; }
 .transcript:focus-visible { outline: 1px solid var(--accent); border-radius: 6px; }
 
+/* Editing: the bar with Save stays in view while scrolling a long transcript. */
+.result.editing .result-head { position: sticky; top: var(--topbar-h, 0px); z-index: 5; background: var(--surface);
+                               border-radius: var(--radius) var(--radius) 0 0; }
+.edit-label { display: flex; flex-direction: column; gap: .1rem; }
+.transcript-edit { display: block; min-height: 12rem; resize: none; overflow: hidden;
+                   color: var(--text); padding: .7rem .8rem; margin: -.7rem -.8rem;
+                   width: calc(100% + 1.6rem); }
+.history-edited { color: var(--accent); }
+
 .turns { display: flex; flex-direction: column; gap: .85rem; }
 .turn { display: grid; grid-template-columns: minmax(90px, auto) 1fr; gap: .85rem;
         align-items: start; }
@@ -326,5 +335,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
   .turn { grid-template-columns: 1fr; gap: .2rem; }
   .turn-speaker { justify-self: start; }
   .result-head { gap: .6rem; }
+  .result-actions { width: 100%; }
+  .result-actions .inline-select { flex: 1 1 0; min-width: 0; }
   .selected audio { max-width: 100%; width: 100%; order: 3; }
 }
