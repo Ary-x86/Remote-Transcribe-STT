@@ -18,6 +18,7 @@ const state = {
   current: null,       // the transcript record on screen
   editing: false,      // the Text view is open for editing
   polling: null,
+  quitting: false,     // Quit was pressed: the server is going away
 };
 
 /* ---- helpers ----------------------------------------------------------- */
@@ -74,7 +75,9 @@ async function api(path, options = {}) {
       const body = await response.json();
       if (body && body.detail) detail = body.detail;
     } catch { /* non-JSON error body */ }
-    throw new Error(detail);
+    const error = new Error(detail);
+    error.status = response.status;
+    throw error;
   }
   return response.status === 204 ? null : response.json();
 }
@@ -153,6 +156,11 @@ async function boot() {
   applyPrefs();
   syncOptionState();
   refreshHistory();
+
+  // First start on this computer: ask for the key before anything else.
+  if (state.settings && state.settings.keys_editable && !state.settings.groq_configured) {
+    openKeys(true);
+  }
 }
 
 $("login-form").addEventListener("submit", async (event) => {
@@ -191,25 +199,37 @@ async function loadSettings() {
   }
   updateCleanupHint();
   setupPhoneButton();
+  renderKeyState();
+}
 
-  const banners = [];
-  if (!state.settings.groq_configured) {
-    banners.push({
-      cls: "err",
-      html: 'No Groq API key configured. Add <code>GROQ_API_KEY</code> to your <code>.env</code> ' +
-            'file and restart — create one at ' +
-            '<a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a>.',
-    });
-  }
-  if (banners.length) {
-    $("banner").className = `banner ${banners[0].cls}`;
-    $("banner").innerHTML = banners[0].html;
-    $("banner").hidden = false;
+// Everything that depends on which keys are set, so it can be redrawn after
+// a key is added or deleted without a reload.
+function renderKeyState() {
+  const s = state.settings;
+  $("btn-keys").hidden = !s.keys_editable;
+  $("btn-quit").hidden = !s.can_quit;
+
+  const banner = $("banner");
+  if (!s.groq_configured) {
+    banner.className = "banner err";
+    if (s.keys_editable) {
+      banner.innerHTML = 'No Groq API key yet, so nothing can be transcribed. ' +
+        '<button class="link-btn" id="banner-add-key">Add your key</button> — it takes a minute and is free.';
+      $("banner-add-key").addEventListener("click", () => openKeys(true));
+    } else {
+      banner.innerHTML = 'No Groq API key configured. Add <code>GROQ_API_KEY</code> to the server\'s ' +
+        '<code>.env</code> file and restart — create one at ' +
+        '<a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a>.';
+    }
+    banner.hidden = false;
+  } else {
+    banner.hidden = true;
   }
 
   const acoustic = $("opt-diarization").querySelector('option[value="acoustic"]');
-  acoustic.disabled = !state.settings.elevenlabs_configured;
-  if (acoustic.disabled) acoustic.textContent = "Acoustic (needs an ElevenLabs key)";
+  acoustic.disabled = !s.elevenlabs_configured;
+  acoustic.textContent = acoustic.disabled ? "Acoustic (needs an ElevenLabs key)" : "Acoustic (ElevenLabs)";
+  if (acoustic.disabled && $("opt-diarization").value === "acoustic") $("opt-diarization").value = "llm";
 }
 
 async function loadModels() {
@@ -217,15 +237,15 @@ async function loadModels() {
   state.models = data.models;
 
   const select = $("opt-model");
+  const previous = select.value;
   select.innerHTML = "";
   for (const model of data.models) {
     const price = model.price_per_hour != null ? ` — $${model.price_per_hour.toFixed(3)}/hr` : "";
     select.add(new Option(model.label + price, model.id));
   }
-  if (state.settings && state.settings.default_model) {
-    const match = [...select.options].find((o) => o.value === state.settings.default_model);
-    if (match) select.value = state.settings.default_model;
-  }
+  const has = (id) => [...select.options].some((o) => o.value === id);
+  if (previous && has(previous)) select.value = previous;
+  else if (state.settings && has(state.settings.default_model)) select.value = state.settings.default_model;
   if (data.warning) toast(data.warning, true);
   updateModelHint();
 }
@@ -512,7 +532,7 @@ $("btn-record-cancel").addEventListener("click", () => {
 // Until it is transcribed, a recording exists only in this tab. Uploads are not
 // covered because the original is still on disk.
 window.addEventListener("beforeunload", (event) => {
-  if (!state.record && !state.unsaved && !editDirty()) return;
+  if (state.quitting || (!state.record && !state.unsaved && !editDirty())) return;
   event.preventDefault();
   event.returnValue = "";
 });
@@ -1011,10 +1031,333 @@ document.querySelectorAll("[data-help]").forEach((tab) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
-  if (!$("help").hidden) $("help").hidden = true;
+  if (!$("confirm").hidden) return;  // the dialog handles its own Escape
+  if (!$("keys").hidden) closeKeys();
+  else if (!$("help").hidden) $("help").hidden = true;
   else if (!$("phone").hidden) $("phone").hidden = true;
   else if (!$("drawer").hidden) closeDrawer();
 });
+
+/* ---- confirmation dialog ------------------------------------------------ */
+
+// Resolves true only when the confirm button is pressed. With requireText,
+// that button stays disabled until the text is typed exactly.
+function confirmDialog({ step = "", title, body, ok = "OK", danger = false, requireText = "" }) {
+  return new Promise((resolve) => {
+    const overlay = $("confirm");
+    const okButton = $("confirm-ok");
+    const input = $("confirm-input");
+    const opener = document.activeElement;
+
+    overlay.querySelector(".confirm-modal").classList.toggle("danger-mode", danger);
+    $("confirm-step").textContent = step;
+    $("confirm-title").textContent = title;
+    $("confirm-body").innerHTML = body;
+    okButton.textContent = ok;
+    okButton.className = danger ? "danger" : "primary";
+    $("confirm-type").hidden = !requireText;
+    input.value = "";
+    $("confirm-type-label").innerHTML = requireText
+      ? `Type <strong>${escapeHtml(requireText)}</strong> to confirm` : "";
+    okButton.disabled = !!requireText;
+    overlay.hidden = false;
+    (requireText ? input : $("confirm-cancel")).focus();
+
+    const onInput = () => { okButton.disabled = input.value.trim() !== requireText; };
+    const onKey = (event) => {
+      // Handled here only: Escape must not also close the window behind.
+      if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); finish(false); }
+      else if (event.key === "Enter" && event.target === input && !okButton.disabled) finish(true);
+    };
+    const onBackdrop = (event) => { if (event.target === overlay) finish(false); };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+
+    function finish(result) {
+      overlay.hidden = true;
+      input.removeEventListener("input", onInput);
+      document.removeEventListener("keydown", onKey, true);
+      overlay.removeEventListener("click", onBackdrop);
+      okButton.removeEventListener("click", onOk);
+      $("confirm-cancel").removeEventListener("click", onCancel);
+      if (opener && document.contains(opener)) opener.focus();
+      resolve(result);
+    }
+
+    input.addEventListener("input", onInput);
+    document.addEventListener("keydown", onKey, true);
+    overlay.addEventListener("click", onBackdrop);
+    okButton.addEventListener("click", onOk);
+    $("confirm-cancel").addEventListener("click", onCancel);
+  });
+}
+
+/* ---- API keys ----------------------------------------------------------- */
+
+let keysWelcome = false;
+
+async function openKeys(welcome = false) {
+  keysWelcome = welcome;
+  $("keys").hidden = false;
+  await renderKeys();
+}
+
+function closeKeys() { $("keys").hidden = true; }
+
+async function renderKeys(focusId = null) {
+  const body = $("keys-body");
+  let data;
+  try {
+    data = await api("/api/keys");
+  } catch (error) {
+    body.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+    return;
+  }
+  body.innerHTML = "";
+
+  if (!data.editable) {
+    body.innerHTML = `<p>${escapeHtml(data.reason)}</p>`;
+    return;
+  }
+
+  const groq = data.keys.find((k) => k.id === "groq");
+  if (keysWelcome && groq && !groq.set) {
+    const intro = document.createElement("div");
+    intro.className = "keys-intro";
+    intro.innerHTML =
+      "<h3>Welcome to Remote Transcribe</h3>" +
+      "<p>To transcribe, the app needs a <strong>Groq API key</strong>. It's free: sign in at " +
+      '<a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a>, ' +
+      "click <em>Create API Key</em>, copy it and paste it below.</p>";
+    body.append(intro);
+  }
+
+  for (const key of data.keys) body.append(keyCard(key));
+
+  const where = document.createElement("p");
+  where.className = "keys-file";
+  where.innerHTML = `Saved only on this computer, in <code>${escapeHtml(data.file)}</code>. ` +
+    "Saved keys stay hidden; to change one, delete it and add the new one.";
+  body.append(where);
+
+  const target = body.querySelector(`[data-key="${focusId || ""}"] input`) ||
+                 (keysWelcome ? body.querySelector(".key-card.missing input") : null);
+  if (target) target.focus();
+}
+
+function keyCard(key) {
+  const card = document.createElement("section");
+  card.className = `key-card ${key.set ? "set" : "missing"}${key.required ? " required" : ""}`;
+  card.dataset.key = key.id;
+  card.innerHTML = `
+    <div class="key-head">
+      <strong>${escapeHtml(key.label)}</strong>
+      <span class="key-status ${key.set ? "ok" : "missing"}">
+        ${key.set ? "✓ Saved" : key.required ? "Not set — required" : "Not set"}</span>
+    </div>
+    <p class="key-purpose">${escapeHtml(key.purpose)}</p>`;
+
+  if (key.locked) {
+    const note = document.createElement("p");
+    note.className = "muted small";
+    note.innerHTML = `Set by the <code>${escapeHtml(key.env)}</code> environment variable, ` +
+      "so it can only be changed there.";
+    card.append(note);
+    return card;
+  }
+
+  if (key.set) {
+    const row = document.createElement("div");
+    row.className = "key-saved";
+    row.innerHTML = `<code title="Hidden for safety">${escapeHtml(key.hint || "••••••••")}</code>
+      <span class="muted small grow">Hidden for safety</span>`;
+    const del = document.createElement("button");
+    del.className = "ghost small-btn danger-ghost";
+    del.textContent = "Delete key…";
+    del.addEventListener("click", () => deleteKey(key));
+    row.append(del);
+    card.append(row);
+    return card;
+  }
+
+  const form = document.createElement("form");
+  form.className = "key-form";
+  form.autocomplete = "off";
+  form.innerHTML = `
+    <div class="key-field">
+      <input type="password" autocomplete="off" spellcheck="false" autocapitalize="off"
+             aria-label="${escapeHtml(key.label)}" data-lpignore="true" data-1p-ignore
+             placeholder="${key.id === "groq" ? "gsk_…" : "Paste the key"}">
+      <button type="button" class="key-reveal">Show</button>
+    </div>
+    <button type="submit" class="primary small-btn">Save</button>`;
+  const input = form.querySelector("input");
+  const reveal = form.querySelector(".key-reveal");
+  reveal.addEventListener("click", () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    reveal.textContent = show ? "Hide" : "Show";
+    input.focus();
+  });
+  const error = document.createElement("p");
+  error.className = "error";
+  error.hidden = true;
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveKey(key, input, form.querySelector('button[type="submit"]'), error);
+  });
+  card.append(form, error);
+
+  const link = document.createElement("a");
+  link.className = "key-get";
+  link.href = key.url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = `Get a key at ${key.url.replace(/^https:\/\//, "").replace(/\/.*$/, "")} ↗`;
+  card.append(link);
+  return card;
+}
+
+async function saveKey(key, input, button, error) {
+  const value = input.value.trim();
+  error.hidden = true;
+  if (!value) {
+    error.textContent = "Paste a key first.";
+    error.hidden = false;
+    input.focus();
+    return;
+  }
+  button.disabled = true;
+  button.textContent = key.id === "groq" ? "Checking…" : "Saving…";
+  try {
+    const result = await api(`/api/keys/${key.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    input.value = "";
+    await afterKeysChanged();
+    const done = key.id === "groq" && keysWelcome;
+    toast(result.checked === null && key.id === "groq"
+      ? "Key saved. Groq couldn't be reached to check it — try a short recording."
+      : done ? "Groq key saved — you're ready to transcribe" : `${key.label} saved`);
+    if (done) closeKeys();
+    else renderKeys();
+  } catch (err) {
+    error.textContent = err.message;
+    error.hidden = false;
+    button.disabled = false;
+    button.textContent = "Save";
+    input.focus();
+  }
+}
+
+async function deleteKey(key) {
+  const loses = key.required
+    ? "Transcription stops working until you add a Groq key again."
+    : "The ElevenLabs model and voice-based speaker separation stop working until you add a key again.";
+  const first = await confirmDialog({
+    step: "Step 1 of 2",
+    title: `Delete the ${key.label}?`,
+    body: `<p>${loses}</p>` +
+      "<p>The key is erased from this computer. The app can't show it to you again or bring it back, " +
+      "so make sure you still have a copy if you'll need it. You can always create a new key at " +
+      `<a href="${escapeHtml(key.url)}" target="_blank" rel="noopener">${escapeHtml(key.url.replace(/^https:\/\//, ""))}</a>.</p>`,
+    ok: "Continue",
+    danger: true,
+  });
+  if (!first) return;
+
+  const second = await confirmDialog({
+    step: "Step 2 of 2 · Final warning",
+    title: "This cannot be undone",
+    body: '<p class="warn-box"><strong>Only do this if you know what you\'re doing.</strong> ' +
+      `Deleting removes the ${escapeHtml(key.label)} permanently.</p>`,
+    ok: "Delete key permanently",
+    danger: true,
+    requireText: "DELETE",
+  });
+  if (!second) return;
+
+  try {
+    await api(`/api/keys/${key.id}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: "DELETE" }),
+    });
+    await afterKeysChanged();
+    toast(`${key.label} deleted`);
+    keysWelcome = false;
+    renderKeys(key.id);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+// New keys take effect at once on the server; catch the page up with them.
+async function afterKeysChanged() {
+  try {
+    state.settings = await api("/api/settings");
+    renderKeyState();
+    await loadModels();
+    syncOptionState();
+  } catch (error) {
+    toast(`Could not refresh: ${error.message}`, true);
+  }
+}
+
+$("btn-keys").addEventListener("click", () => openKeys(false));
+$("btn-keys-close").addEventListener("click", closeKeys);
+$("keys").addEventListener("click", (event) => {
+  if (event.target === $("keys")) closeKeys();
+});
+
+/* ---- quit (desktop app) ------------------------------------------------- */
+
+async function quitApp() {
+  const losing = [];
+  if (state.record) losing.push("the recording in progress");
+  else if (state.unsaved) losing.push("a recording that hasn't been transcribed");
+  if (editDirty()) losing.push("your unsaved edit");
+  const ok = await confirmDialog({
+    title: "Quit Remote Transcribe?",
+    body: "<p>The app stops running on this computer. Start it again from your app menu or " +
+      "desktop shortcut. Your history is kept.</p>" +
+      (losing.length ? `<p class="warn-box">You'll lose ${escapeHtml(losing.join(" and "))}.</p>` : ""),
+    ok: "Quit",
+    danger: losing.length > 0,
+  });
+  if (!ok) return;
+
+  const send = (force) => api("/api/quit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ force }),
+  });
+  try {
+    await send(false);
+  } catch (error) {
+    if (error.status !== 409) { toast(error.message, true); return; }
+    const anyway = await confirmDialog({
+      title: "A transcription is still running",
+      body: "<p>Quitting now stops it, and its result is lost.</p>",
+      ok: "Quit anyway",
+      danger: true,
+    });
+    if (!anyway) return;
+    try { await send(true); } catch (err) { toast(err.message, true); return; }
+  }
+
+  state.quitting = true;
+  clearTimeout(state.polling);
+  document.body.innerHTML =
+    '<div class="overlay"><div class="login-card"><div class="login-mark">🎙️</div>' +
+    "<h1>Remote Transcribe has stopped</h1>" +
+    '<p class="muted">You can close this tab. To use it again, open Remote Transcribe ' +
+    "from your app menu or desktop.</p></div></div>";
+}
+
+$("btn-quit").addEventListener("click", quitApp);
 
 /* ---- option wiring ----------------------------------------------------- */
 

@@ -42,11 +42,11 @@ fi
 command -v ffmpeg >/dev/null || fail "ffmpeg is not installed (pacman -S ffmpeg / apt install ffmpeg)."
 command -v curl >/dev/null || fail "curl is not installed."
 
+# No key yet is fine: the app asks for it in the browser and saves it to .env.
 if [[ ! -f .env ]]; then
-    fail "$ROOT/.env is missing. Copy .env.example to .env and set GROQ_API_KEY."
+    cp .env.example .env || fail "could not create $ROOT/.env from .env.example."
+    echo "Created .env from .env.example."
 fi
-grep -Eq '^[[:space:]]*GROQ_API_KEY[[:space:]]*=[[:space:]]*[^[:space:]]' .env \
-    || fail "GROQ_API_KEY is empty in $ROOT/.env."
 
 if [[ ! -x .venv/bin/uvicorn ]]; then
     echo "First run: creating .venv and installing dependencies..."

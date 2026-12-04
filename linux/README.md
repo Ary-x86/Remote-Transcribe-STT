@@ -1,4 +1,36 @@
-# FastTrans: a desktop shortcut for Linux
+# Remote Transcribe on Linux
+
+There are two ways to run it from your app menu or Desktop.
+
+**The AppImage** (`RemoteTranscribe-<version>-x86_64.AppImage` on the
+[Releases page](https://github.com/Ary-x86/Remote-Transcribe-STT/releases/latest))
+is the whole app in one file, with Python and ffmpeg inside. Make it
+executable and double-click it:
+
+```bash
+chmod +x RemoteTranscribe-*-x86_64.AppImage
+./RemoteTranscribe-*-x86_64.AppImage
+```
+
+It opens in your browser and asks for your Groq API key the first time.
+Settings and keys go to `~/.config/remote-transcribe/settings.env`, history
+and `app.log` to `~/.local/share/remote-transcribe/`. Click **Quit** in the
+app to stop it (or Ctrl+C, if you started it from a terminal). Options:
+`--port 9000` to pick the port, `--no-browser` to not open a tab.
+
+It runs on any x86-64 distro from about 2022 on (glibc 2.35 or newer). If
+double-clicking does nothing, your system may lack FUSE: install `fuse3`
+(or `fuse2` on older systems), or run it with
+`--appimage-extract-and-run`. To get it into your app menu, use a tool like
+[Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) or AppImageLauncher.
+
+To build the AppImage yourself: `linux/build-appimage.sh` (needs Python
+3.10+ and an internet connection; output in `build/dist/`).
+
+**FastTrans**, below, is for a source checkout: a menu entry that starts the
+code in this folder, so your own changes are what runs.
+
+## FastTrans: a desktop shortcut for a checkout
 
 Instead of opening an editor, opening a terminal, activating the venv and
 typing `uvicorn app.main:app --port 8080`, install a **FastTrans** launcher
@@ -9,7 +41,9 @@ Clicking it:
 1. Opens a terminal window titled *FastTrans — Remote Transcribe*.
 2. Goes to the repo root and activates `.venv` (creating it and running
    `pip install -r requirements.txt` the first time, if it doesn't exist).
-3. Checks that `ffmpeg` is installed and that `.env` has a `GROQ_API_KEY`.
+3. Checks that `ffmpeg` is installed and creates `.env` from `.env.example`
+   if there is none. Without a `GROQ_API_KEY` the app asks for it in the
+   browser.
 4. Runs `uvicorn app.main:app --port 8080` in the foreground, so the server
    logs stay visible.
 5. Opens <http://localhost:8080> in your default browser once the server
@@ -24,8 +58,8 @@ desktop-entry standard, so GNOME, XFCE and the rest should work too.
 
 ## Install
 
-From the repo root, after setting up `.env` (see the main
-[README](../README.md#quick-start)):
+From the repo root (see the main [README](../README.md#run-it-from-source)
+for what you need first):
 
 ```bash
 linux/install.sh

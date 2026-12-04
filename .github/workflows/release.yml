@@ -1,0 +1,110 @@
+# Builds the desktop apps and publishes them on the Releases page.
+#
+# Push a tag that matches app/__init__.py's version to release:
+#   git tag v0.7.0 && git push origin v0.7.0
+# "Run workflow" on the Actions tab builds both apps as downloadable
+# artifacts without publishing anything.
+
+name: Desktop builds
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux AppImage
+    # The oldest supported Ubuntu: the AppImage runs on its glibc and newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Check the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(python -c 'import app; print(app.__version__)')
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME but app/__init__.py says $version"; exit 1; }
+
+      - name: Tests
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          python -m pip install --quiet -r requirements.txt
+          python tests/test_pipeline.py
+          python tests/test_keys.py
+
+      - name: Build
+        run: PYTHON=python linux/build-appimage.sh
+
+      - name: Smoke test
+        run: |
+          chmod +x build/dist/*.AppImage
+          python packaging/smoke_test.py build/dist/*.AppImage
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: build/dist/*.AppImage
+          if-no-files-found: error
+
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Build the app
+        shell: pwsh
+        run: |
+          python -m pip install --quiet -r requirements.txt pyinstaller
+          python packaging/fetch_ffmpeg.py
+          pyinstaller --noconfirm --log-level WARN --distpath build/dist --workpath build/pyinstaller packaging/remote-transcribe.spec
+
+      - name: Smoke test
+        run: python packaging/smoke_test.py build/dist/RemoteTranscribe/RemoteTranscribe.exe
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $version = python -c "import app; print(app.__version__)"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q "/DAppVersion=$version" windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: build/installer/*.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sed "s/{{VERSION}}/$version/g" packaging/release-notes.md > notes.md
+          gh release create "$GITHUB_REF_NAME" assets/* \
+            --title "Remote Transcribe $version" --notes-file notes.md

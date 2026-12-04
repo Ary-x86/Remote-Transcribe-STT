@@ -133,7 +133,7 @@ class ElevenLabsEngine:
     @staticmethod
     def _error_message(response: httpx.Response) -> str:
         if response.status_code == 401:
-            return "ElevenLabs rejected the API key. Check ELEVENLABS_API_KEY in your .env file."
+            return "ElevenLabs rejected the API key. Replace it under API keys (🔑), or fix ELEVENLABS_API_KEY in .env."
         try:
             detail = response.json().get("detail")
             message = detail.get("message") if isinstance(detail, dict) else detail

@@ -11,20 +11,40 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+# Variables set before the .env file was read: these came from the real
+# environment, which always wins, so the app can't change them itself.
+ENVIRONMENT_KEYS = frozenset(os.environ)
+
+
+def env_file() -> Path:
+    """The .env file settings are read from (and API keys saved to).
+
+    ENV_FILE overrides it; the desktop app points it at a per-user folder.
+    """
+    configured = os.environ.get("ENV_FILE", "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    return PROJECT_ROOT / ".env"
+
+
+def parse_env_line(raw: str) -> tuple[str, str] | None:
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+    key, _, value = line.partition("=")
+    key = key.strip()
+    value = value.strip().strip('"').strip("'")
+    return (key, value) if key else None
+
 
 def load_dotenv(path: Path) -> None:
     """Populate os.environ from a .env file. Real env vars always win."""
     if not path.is_file():
         return
     for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        if key and key not in os.environ:
-            os.environ[key] = value
+        parsed = parse_env_line(raw)
+        if parsed and parsed[0] not in ENVIRONMENT_KEYS:
+            os.environ[parsed[0]] = parsed[1]
 
 
 def _str(name: str, default: str = "") -> str:
@@ -69,6 +89,7 @@ class Settings:
     data_dir: Path
     phone_access: bool
     phone_port: int
+    allow_key_editing: bool
 
     @property
     def auth_enabled(self) -> bool:
@@ -102,7 +123,7 @@ def _resolve_session_secret(data_dir: Path) -> str:
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    load_dotenv(PROJECT_ROOT / ".env")
+    load_dotenv(env_file())
 
     data_dir = Path(_str("DATA_DIR", "./data"))
     if not data_dir.is_absolute():
@@ -126,6 +147,7 @@ def get_settings() -> Settings:
         data_dir=data_dir,
         phone_access=_bool("PHONE_ACCESS", False),
         phone_port=_int("PHONE_PORT", 8443),
+        allow_key_editing=_bool("ALLOW_KEY_EDITING", True),
     )
 
 

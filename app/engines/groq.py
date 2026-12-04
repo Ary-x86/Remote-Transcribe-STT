@@ -116,7 +116,7 @@ class GroqEngine:
         except (ValueError, AttributeError):
             message = response.text[:300]
         if response.status_code == 401:
-            return "Groq rejected the API key. Check GROQ_API_KEY in your .env file."
+            return "Groq rejected the API key. Replace it under API keys (🔑), or fix GROQ_API_KEY in .env."
         if response.status_code == 413:
             return ("Groq rejected the upload as too large. Lower "
                     "MAX_UPLOAD_BYTES so the app splits the audio into "

@@ -57,6 +57,12 @@ there are two options here, and they are not equivalent:</p>
 entry</strong> (or Ctrl+Enter). The corrected version is saved as a new entry in History, marked
 <em>edited</em>, and the original stays exactly as it was. When no cleanup is applied, your corrections
 also show up in the Timestamps tab and in subtitle exports.</p>
+
+<h3>API keys</h3>
+<p>On the computer the app runs on, the <strong>🔑</strong> button shows which keys are set and lets you
+add a missing one. Saved keys stay hidden; to change one, delete it and add the new one. Deleting asks
+twice and needs you to type DELETE, because it can't be undone. On a server, or from another device,
+the keys are managed in the <code>.env</code> file instead.</p>
 `,
 
 models: `

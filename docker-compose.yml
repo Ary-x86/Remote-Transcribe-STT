@@ -7,6 +7,8 @@ services:
     env_file: .env
     environment:
       DATA_DIR: /data
+      # Keys are managed in .env on a server, never from the browser.
+      ALLOW_KEY_EDITING: "false"
     ports:
       # Bound to localhost so the app is only reachable through your reverse
       # proxy. Change to "8080:8080" to expose it directly.

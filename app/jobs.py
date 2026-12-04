@@ -80,6 +80,9 @@ class JobRegistry:
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
 
+    def running(self) -> int:
+        return sum(1 for job in self._jobs.values() if not job.finished_at)
+
     def spawn(self, coro: Any) -> None:
         task = asyncio.create_task(coro)
         self._tasks.add(task)

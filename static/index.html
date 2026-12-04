@@ -30,8 +30,10 @@
     <div class="topbar-actions">
       <button id="btn-history" class="ghost" title="Past transcriptions">History</button>
       <button id="btn-phone" class="ghost icon" title="Open on your phone" aria-label="Open on your phone" hidden>📱</button>
+      <button id="btn-keys" class="ghost icon" title="API keys" aria-label="API keys" hidden>🔑</button>
       <button id="btn-help" class="ghost icon" title="Help and model guide" aria-label="Help">?</button>
       <button id="btn-logout" class="ghost icon" title="Sign out" aria-label="Sign out" hidden>⏻</button>
+      <button id="btn-quit" class="ghost small-btn" title="Stop Remote Transcribe on this computer" hidden>Quit</button>
     </div>
   </header>
 
@@ -248,6 +250,36 @@
       <button class="ghost icon" id="btn-phone-close" aria-label="Close">✕</button>
     </div>
     <div class="modal-body" id="phone-body"></div>
+  </div>
+</div>
+
+<!-- API keys modal ---------------------------------------------------------->
+<div class="overlay" id="keys" hidden>
+  <div class="modal keys-modal" role="dialog" aria-labelledby="keys-title">
+    <div class="modal-head">
+      <strong id="keys-title">API keys</strong>
+      <button class="ghost icon" id="btn-keys-close" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="keys-body"></div>
+  </div>
+</div>
+
+<!-- Confirmation dialog (above every other overlay) -------------------------->
+<div class="overlay confirm-overlay" id="confirm" hidden>
+  <div class="modal confirm-modal" role="alertdialog" aria-modal="true"
+       aria-labelledby="confirm-title" aria-describedby="confirm-body">
+    <div class="confirm-step" id="confirm-step"></div>
+    <h2 class="confirm-title" id="confirm-title"></h2>
+    <div class="confirm-body" id="confirm-body"></div>
+    <label class="confirm-type" id="confirm-type" hidden>
+      <span id="confirm-type-label"></span>
+      <input type="text" id="confirm-input" autocomplete="off" spellcheck="false"
+             autocapitalize="characters">
+    </label>
+    <div class="confirm-actions">
+      <button class="ghost" id="confirm-cancel">Cancel</button>
+      <button class="primary" id="confirm-ok">OK</button>
+    </div>
   </div>
 </div>
 

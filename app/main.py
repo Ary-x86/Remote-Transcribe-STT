@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import shutil
 import tempfile
 from contextlib import asynccontextmanager
@@ -15,10 +17,10 @@ from fastapi import (
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import catalog, formats
+from . import catalog, formats, keys
 from .auth import COOKIE_NAME, SESSION_TTL_SECONDS, is_authenticated, issue_token, password_matches
 from .auth import require_auth
-from .config import PROJECT_ROOT, Settings, StartupError, check_ffmpeg, get_settings
+from .config import PROJECT_ROOT, Settings, StartupError, check_ffmpeg, env_file, get_settings
 from .engines.base import EngineError, TranscribeOptions
 from .engines.groq import GroqEngine
 from .jobs import JobRegistry, PipelineRequest, run_pipeline
@@ -51,10 +53,12 @@ async def lifespan(app: FastAPI):
 
     if not settings.groq_api_key:
         print(
-            "\n  No GROQ_API_KEY set. Copy .env.example to .env and add a key "
-            "from https://console.groq.com/keys\n"
+            "\n  No Groq API key yet. Open the app in your browser to add one, or "
+            f"set GROQ_API_KEY in {env_file()}\n"
+            "  (create a key at https://console.groq.com/keys)\n"
         )
-    if not settings.auth_enabled:
+    # The desktop app listens on localhost only, so no password is fine there.
+    if not settings.auth_enabled and getattr(app.state, "quit", None) is None:
         print(
             "  APP_PASSWORD is blank, so there is no login gate. Only do this "
             "on localhost or a private network.\n"
@@ -111,7 +115,7 @@ async def logout(response: Response):
 # --------------------------------------------------------------------------- metadata
 
 @app.get("/api/settings", dependencies=[Depends(require_auth)])
-async def read_settings(settings: Settings = Depends(get_settings)):
+async def read_settings(request: Request, settings: Settings = Depends(get_settings)):
     """Booleans only — the API keys themselves never leave the server."""
     return {
         "groq_configured": bool(settings.groq_api_key),
@@ -124,7 +128,99 @@ async def read_settings(settings: Settings = Depends(get_settings)):
         "phone_urls": phone.urls,
         "phone_secure": phone.secure,
         "phone_login": settings.auth_enabled,
+        "keys_editable": keys.editing_blocked(request, settings) is None,
+        "can_quit": getattr(request.app.state, "quit", None) is not None
+                    and keys.editing_blocked(request, settings) is None,
     }
+
+
+async def _json_object(request: Request, error: str = "Send JSON.") -> dict[str, Any]:
+    try:
+        payload = await request.json()
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, error)
+    return payload
+
+
+def _key_spec(key_id: str) -> keys.KeySpec:
+    spec = keys.KEYS.get(key_id)
+    if spec is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown key.")
+    if keys.from_environment(spec):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"This key comes from the {spec.env} environment variable, so change it there.",
+        )
+    return spec
+
+
+def _store_key(spec: keys.KeySpec, value: str) -> None:
+    try:
+        keys.store(spec, value)
+    except OSError as exc:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            f"Could not save to {keys.env_file()}: {exc.strerror or exc}",
+        ) from exc
+
+
+@app.get("/api/keys", dependencies=[Depends(require_auth)])
+async def read_keys(request: Request, settings: Settings = Depends(get_settings)):
+    """Which keys are set, masked. The keys themselves never leave the server."""
+    return keys.describe(settings, request)
+
+
+@app.put("/api/keys/{key_id}", dependencies=[Depends(require_auth)])
+async def save_key(key_id: str, request: Request, settings: Settings = Depends(get_settings)):
+    """Add a key that isn't set yet. A saved key has to be deleted first."""
+    keys.require_local_change(request, settings)
+    spec = _key_spec(key_id)
+    payload = await _json_object(request)
+    if keys.current_value(settings, spec):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A key is already saved. Delete it first if you want to enter a new one.",
+        )
+    try:
+        value = keys.clean_value(payload.get("value"))
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    checked = await keys.check_groq_key(value) if spec.id == "groq" else None
+    if checked is False:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Groq didn't accept this key. Check that you copied all of it.",
+        )
+    _store_key(spec, value)
+    return {**keys.describe(get_settings(), request), "checked": checked}
+
+
+@app.delete("/api/keys/{key_id}", dependencies=[Depends(require_auth)])
+async def delete_key(key_id: str, request: Request, settings: Settings = Depends(get_settings)):
+    keys.require_local_change(request, settings)
+    spec = _key_spec(key_id)
+    payload = await _json_object(request)
+    if payload.get("confirm") != "DELETE":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Type DELETE to confirm.")
+    _store_key(spec, "")
+    return keys.describe(get_settings(), request)
+
+
+@app.post("/api/quit", dependencies=[Depends(require_auth)])
+async def quit_app(request: Request, settings: Settings = Depends(get_settings)):
+    """Stop the desktop app. Only offered when it was started by the launcher."""
+    stop = getattr(request.app.state, "quit", None)
+    if stop is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Only the desktop app can be stopped from here.")
+    keys.require_local_change(request, settings)
+    payload = await _json_object(request)
+    if registry.running() and not payload.get("force"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "A transcription is still running.")
+    asyncio.get_running_loop().call_later(0.3, stop)
+    return {"stopping": True}
 
 
 @app.get("/api/phone/qr.svg", dependencies=[Depends(require_auth)])
@@ -203,13 +299,13 @@ async def transcribe(
     if engine == "elevenlabs" and not settings.elevenlabs_api_key:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            "ElevenLabs is not configured. Add ELEVENLABS_API_KEY to your .env file.",
+            "ElevenLabs is not configured. Add an ElevenLabs API key first.",
         )
     if engine == "groq" and not settings.groq_api_key:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            "No Groq API key configured. Add GROQ_API_KEY to your .env file — "
-            "create one at https://console.groq.com/keys",
+            "No Groq API key configured. Add one first — "
+            "create it at https://console.groq.com/keys",
         )
 
     diarization = diarization if diarization in DIARIZATION_MODES else "off"
@@ -351,12 +447,7 @@ MAX_EDIT_CHARS = 2_000_000
 @app.post("/api/history/{record_id}/edit", dependencies=[Depends(require_auth)])
 async def save_edit(record_id: str, request: Request, store: Store = Depends(get_store)):
     """Save corrected text as a new history entry, leaving the original intact."""
-    try:
-        payload = await request.json()
-    except ValueError:
-        payload = None
-    if not isinstance(payload, dict):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Send the edited text as JSON.")
+    payload = await _json_object(request, "Send the edited text as JSON.")
     text = str(payload.get("text") or "").replace("\r\n", "\n").strip()
     if not text:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The transcript can't be empty.")
@@ -396,7 +487,9 @@ async def export(record_id: str, fmt: str = "txt", store: Store = Depends(get_st
 
 @app.get("/healthz", include_in_schema=False)
 async def healthz():
-    return {"ok": True}
+    # "app" lets the desktop launcher tell its own server from whatever else
+    # might be on the port.
+    return {"ok": True, "app": "remote-transcribe", "instance": os.environ.get("RT_INSTANCE")}
 
 
 @app.exception_handler(StartupError)
