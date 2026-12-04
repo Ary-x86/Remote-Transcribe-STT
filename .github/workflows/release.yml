@@ -40,7 +40,7 @@ jobs:
           python tests/test_keys.py
 
       - name: Build
-        run: PYTHON=python linux/build-appimage.sh
+        run: PYTHON=python bash linux/build-appimage.sh
 
       - name: Smoke test
         run: |
