@@ -30,37 +30,154 @@ GPU that normally runs Whisper locally. Groq serves the same
   new History entry and keeps the original, and on an uncleaned transcript the
   corrections carry through to the timestamps and subtitle exports.
 - **Exports.** Plain text, SRT, WebVTT, or the raw JSON with word timings.
+- **Desktop app.** A Windows installer and a Linux AppImage that bundle
+  everything, so there is nothing else to install. API keys are entered in
+  the app itself the first time it opens.
 
-## Quick start
+## Download the desktop app
 
-You need [ffmpeg](https://ffmpeg.org), Python 3.11+, and a free API key from
-[console.groq.com/keys](https://console.groq.com/keys).
+The easiest way to run it on your own computer. Grab the file for your
+system from the [Releases page](https://github.com/Ary-x86/Remote-Transcribe-STT/releases/latest):
+
+| System | File | How to start it |
+|---|---|---|
+| Windows 10/11 (64-bit) | `RemoteTranscribe-Setup-<version>.exe` | Run it, click through the installer, then open **Remote Transcribe** from the Start menu or Desktop. |
+| Linux (x86-64) | `RemoteTranscribe-<version>-x86_64.AppImage` | Make it executable (right-click → Properties → *Allow executing*, or `chmod +x RemoteTranscribe-*.AppImage`), then double-click it. |
+
+Python and ffmpeg are bundled, so nothing else needs installing. The app
+starts in the background and opens in your browser at
+<http://localhost:8080> (or the next free port if 8080 is taken).
+
+**First start:** the app asks for your Groq API key. Make one for free at
+[console.groq.com/keys](https://console.groq.com/keys) and paste it in. The
+optional ElevenLabs key can be added the same way, any time, under 🔑 in the
+top bar.
+
+**Stopping it:** click **Quit** in the top bar. Opening the app again while
+it is still running just opens it in the browser again.
+
+Where it keeps your things (left in place if you uninstall):
+
+| | Windows | Linux |
+|---|---|---|
+| Settings and API keys | `%LOCALAPPDATA%\RemoteTranscribe\settings.env` | `~/.config/remote-transcribe/settings.env` |
+| History, audio, `app.log` | `%LOCALAPPDATA%\RemoteTranscribe\data\` | `~/.local/share/remote-transcribe/` |
+
+> **Windows says "Windows protected your PC"?** The installer isn't
+> code-signed (that costs money every year), so SmartScreen doesn't know it
+> yet. Click **More info → Run anyway**. The installer is built from this
+> repository by GitHub Actions; see `.github/workflows/release.yml`.
+
+## Run it from source
+
+Use this if you want to change the code, run it on a server, or you are on
+a system without a download above (macOS, ARM Linux).
+
+### What you need
+
+- **Python 3.11 or newer.** Check with `python3 --version` (on Windows:
+  `py --version`).
+- **ffmpeg**, which does all the audio work. Install it with your package
+  manager: `sudo apt install ffmpeg` (Debian/Ubuntu), `sudo pacman -S ffmpeg`
+  (Arch), `brew install ffmpeg` (macOS) or `winget install Gyan.FFmpeg` (Windows).
+  Check with `ffmpeg -version`.
+- **A Groq API key**, free from [console.groq.com/keys](https://console.groq.com/keys).
+
+### 1. Get the code
 
 ```bash
-git clone <this repo> && cd Remote-Transcribe
-cp .env.example .env          # then put your key on the GROQ_API_KEY line
+git clone https://github.com/Ary-x86/Remote-Transcribe-STT.git
+cd Remote-Transcribe-STT
+```
 
+### 2. Add your API key (or do it later in the app)
+
+```bash
+cp .env.example .env          # Windows: copy .env.example .env
+```
+
+Open `.env` and put your key after `GROQ_API_KEY=`. You can also skip this
+step: when you open the app on the same computer, it asks for the key and
+saves it to `.env` for you.
+
+### 3. Install the Python packages
+
+The app needs four packages (FastAPI, uvicorn, httpx, python-multipart).
+There are two ways to install them.
+
+**Option A: in a virtual environment (recommended).** A virtual environment
+is a `.venv` folder inside the project with its own copy of the packages.
+It keeps them apart from your other Python projects, and it is the way that
+works everywhere: Debian, Ubuntu and Arch refuse a system-wide
+`pip install` with an "externally-managed-environment" error. You create it
+once:
+
+```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+```
+
+On Windows (PowerShell):
+
+```powershell
+py -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+```
+
+**Option B: without a virtual environment.** If you'd rather not, or you
+already have these packages installed, install them for your user and leave
+the `.venv/bin/` part off the commands below:
+
+```bash
+python3 -m pip install --user -r requirements.txt
+```
+
+If pip answers with "externally-managed-environment", your system doesn't
+allow this; use option A.
+
+### 4. Start it
+
+```bash
 .venv/bin/uvicorn app.main:app --port 8080
 ```
 
-Open <http://localhost:8080>.
+Windows: `.venv\Scripts\uvicorn app.main:app --port 8080`. Without a virtual
+environment (option B): `python3 -m uvicorn app.main:app --port 8080`.
 
-### On Windows
+Then open <http://localhost:8080>. The server runs until you press
+**Ctrl+C** in that terminal. Next time, only this step is needed: go to the
+project folder and run the same command.
 
-Everything above works in PowerShell too. If you would rather have a normal
-Windows installer — one `.exe` that prompts for your Groq key, bundles its
-own Python and ffmpeg, and puts a Desktop shortcut in front of the app —
-see [`windows/README.md`](windows/README.md) for how to build it. Prebuilt
-installers live on the project's GitHub Releases page.
+You can also *activate* the virtual environment once per terminal
+(`source .venv/bin/activate`, or `.venv\Scripts\Activate.ps1` on Windows)
+and then type just `uvicorn app.main:app --port 8080`.
 
-### On Linux
+### Port 8080 already in use?
 
-Run `linux/install.sh` once to get a **FastTrans** entry in your app menu
-and on your Desktop. Clicking it opens a terminal, activates the venv,
-starts the server, and opens the browser. See
-[`linux/README.md`](linux/README.md).
+If something else already uses port 8080, the server stops right away with
+an error like `[Errno 98] address already in use` (Linux/macOS) or
+`[WinError 10048]` (Windows). Pick any other free port, for example 8081:
+
+```bash
+.venv/bin/uvicorn app.main:app --port 8081
+```
+
+and open <http://localhost:8081> instead. Your history is the same whatever
+the port; only the options you picked in the browser (model, language and
+so on) are remembered per address, so set them once more.
+
+To see what is using a port: `ss -ltnp | grep 8080` on Linux,
+`lsof -i :8080` on macOS, `netstat -ano | findstr :8080` on Windows. It may
+be an older copy of this app you forgot to stop.
+
+### Shortcuts for a source checkout
+
+- **Linux:** `linux/install.sh` adds a **FastTrans** entry to your app menu
+  and Desktop. Clicking it opens a terminal, sets up the virtual environment
+  the first time, starts the server and opens the browser. See
+  [`linux/README.md`](linux/README.md).
+- **Windows:** use the installer from the Releases page; how it is built is
+  described in [`windows/README.md`](windows/README.md).
 
 ### From your phone
 
@@ -104,7 +221,8 @@ Transcripts and audio live in `./data`, which survives rebuilds.
 
 1. Copy the project across, create `.env`, and set **`APP_PASSWORD`** — without
    it there is no login gate and anyone who finds the port can spend your Groq
-   credits.
+   credits. Add `ALLOW_KEY_EDITING=false` if you don't use the Docker image
+   (which already sets it).
 2. `docker compose up -d`.
 3. Put it behind HTTPS. `Caddyfile.example` has a working config; point it at
    your domain and run `caddy run --config Caddyfile`.
@@ -116,7 +234,8 @@ Transcripts and audio live in `./data`, which survives rebuilds.
 
 ## Configuration
 
-Everything lives in `.env`. Only `GROQ_API_KEY` is required.
+Everything lives in `.env` (`settings.env` for the desktop app). Only
+`GROQ_API_KEY` is required.
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -135,9 +254,28 @@ Everything lives in `.env`. Only `GROQ_API_KEY` is required.
 | `DATA_DIR` | `./data` | Where the database and audio live. |
 | `PHONE_ACCESS` | `false` | Also serve the app to phones on your network over HTTPS. See [From your phone](#from-your-phone). |
 | `PHONE_PORT` | `8443` | Port for that phone listener. |
+| `ALLOW_KEY_EDITING` | `true` | Lets the 🔑 window in the app add and delete API keys. Set `false` on a server. |
+| `ENV_FILE` | `./.env` | Which settings file to read (and to save keys to). The desktop app uses `settings.env` in your user folder. |
 
-The API key is only ever used server-side. It is never sent to the browser and
-never written to the database.
+Real environment variables win over the file, and keys set that way can't be
+changed from the app.
+
+### API keys in the app
+
+On the computer the app runs on, the 🔑 button in the top bar shows which
+keys are set and lets you add missing ones; the app also asks for the Groq
+key on its own when there is none. Saved keys stay hidden (you only see
+something like `gsk_…3fQx`) and can't be edited in place. To change one,
+delete it and add the new one. Deleting takes two confirmations: the second
+warns that it can't be undone and needs you to type `DELETE`.
+
+This only works when the browser talks to the app directly on `localhost`.
+From a phone, another computer, or through a reverse proxy, keys are
+read-only and live in `.env` alone. The Docker image turns it off entirely
+with `ALLOW_KEY_EDITING=false`.
+
+The API keys are only ever used server-side. They are never sent to the
+browser in full and never written to the database.
 
 ## Costs
 
@@ -211,13 +349,32 @@ top of the transcription itself.
 
 ```bash
 .venv/bin/python tests/test_pipeline.py
+.venv/bin/python tests/test_keys.py
 ```
 
-Runs offline — no API key needed and no credits spent. It builds real audio
-with ffmpeg to exercise silence detection and chunk planning, then checks the
-stitcher against the boundary cases that matter (an utterance re-timed across
-a seam, a truncated chunk edge, a chunk that failed outright) and the export
-formats.
+Both run offline — no API key needed and no credits spent.
+`test_pipeline.py` builds real audio with ffmpeg to exercise silence
+detection and chunk planning, then checks the stitcher against the boundary
+cases that matter (an utterance re-timed across a seam, a truncated chunk
+edge, a chunk that failed outright) and the export formats.
+`test_keys.py` covers entering and deleting keys in the app, who is allowed
+to, Quit, and the desktop launcher's folders and ports.
+
+### Desktop builds and releases
+
+The desktop apps are made with PyInstaller (`packaging/remote-transcribe.spec`)
+from `app/desktop.py`, the launcher, plus a static ffmpeg build
+(`packaging/fetch_ffmpeg.py`). GitHub Actions builds both and publishes a
+release when a version tag is pushed:
+
+```bash
+# bump __version__ in app/__init__.py first
+git tag v0.7.0 && git push origin v0.7.0
+```
+
+To build locally: `linux/build-appimage.sh` makes the AppImage; the Windows
+steps are in [`windows/README.md`](windows/README.md). Running the launcher
+from a checkout works too: `.venv/bin/python -m app.desktop`.
 
 ### Layout
 
@@ -233,5 +390,10 @@ app/
   store.py        SQLite history
   formats.py      txt / srt / vtt / json
   edits.py        carry hand edits onto the timed segments
+  keys.py         API keys entered in the app, and who may change them
+  desktop.py      launcher used by the desktop builds
 static/           the frontend: no framework, no build step
+packaging/        PyInstaller recipe, ffmpeg download, icons, release notes
+linux/            AppImage build, FastTrans menu shortcut for a checkout
+windows/          installer recipe (Inno Setup)
 ```
